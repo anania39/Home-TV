@@ -4340,6 +4340,8 @@ header .tv-status-banner { margin: 0; }
 
 .desktop-nav-brand { display: none; }
 .youtube-web-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.youtube-cast-autoplay { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 44px; color: var(--text-main); cursor: pointer; }
+.youtube-cast-autoplay input { accent-color: var(--accent-cyan); width: 17px; height: 17px; }
 
 @media (min-width: 980px) {
   body[data-screen] {

@@ -859,6 +859,7 @@ async function fetchHardwareStatus() {
 
 document.getElementById("tv-dropdown").addEventListener("change", async (e) => {
   const deviceId = e.target.value;
+  if (deviceId !== state.currentTvId) youtubeCastQueue = null;
   vibrate(20);
   try {
     localStorage.setItem("tvhub_selected_tv_id", deviceId);
@@ -976,8 +977,10 @@ function updateHardwareStatus(data, browserReceiver = false) {
 
     barDot.className = "status-dot red";
     barStatus.textContent = "TV in Standby";
-    hwInfo.textContent = "Standby / Sleeping";
-    hwInfo.style.color = "var(--accent-red)";
+    if (hwInfo) {
+      hwInfo.textContent = "Standby / Sleeping";
+      hwInfo.style.color = "var(--accent-red)";
+    }
     if (eqIcon) eqIcon.style.display = "none";
     updatePlayPauseButton(false);
 
@@ -990,8 +993,10 @@ function updateHardwareStatus(data, browserReceiver = false) {
 
     barDot.className = "status-dot blue";
     barStatus.textContent = "Playing on TV";
-    hwInfo.textContent = "Active / Playing";
-    hwInfo.style.color = "var(--accent-cyan)";
+    if (hwInfo) {
+      hwInfo.textContent = "Active / Playing";
+      hwInfo.style.color = "var(--accent-cyan)";
+    }
     if (eqIcon) eqIcon.style.display = "flex";
     updatePlayPauseButton(true);
 
@@ -1004,8 +1009,10 @@ function updateHardwareStatus(data, browserReceiver = false) {
 
     barDot.className = "status-dot green";
     barStatus.textContent = "TV Ready / Idle";
-    hwInfo.textContent = "Online & Ready";
-    hwInfo.style.color = "var(--accent-green)";
+    if (hwInfo) {
+      hwInfo.textContent = "Online & Ready";
+      hwInfo.style.color = "var(--accent-green)";
+    }
     if (eqIcon) eqIcon.style.display = "none";
     updatePlayPauseButton(false);
   }
@@ -1242,6 +1249,7 @@ function browserChannelSources(channel) {
 }
 
 async function castChannel(channel) {
+  youtubeCastQueue = null;
   if (castAbortController) {
     try { castAbortController.abort(); } catch (e) {}
   }
@@ -1426,6 +1434,7 @@ function isNativeHostBridge() {
 }
 
 async function sendPlaybackAction(action, value = null, extra = {}) {
+  if (action === "stop") youtubeCastQueue = null;
   if (IS_PUBLIC_PAGES && isWebCastActive()) {
     return controlWebCast(action, value);
   }
@@ -1703,6 +1712,7 @@ function hideCastProgress() {
 }
 
 async function executeUniversalCast(url, title = "") {
+  youtubeCastQueue = null;
   const backendUrl = (
     _isPhoneHost ? window.location.origin : "https://tvhub.92.5.71.162.sslip.io"
   ).replace(/\/proxy\?url=.*/, "");
@@ -4199,6 +4209,79 @@ function youtubeVideoId(link) {
   return /^[\w-]{11}$/.test(value || "") ? value : "";
 }
 
+let youtubeCastQueue = null;
+
+async function playYoutubeQueueVideo(queue, video) {
+  if (!ownsYoutubeCast(queue)) return;
+  try {
+    const response = await safeFetchWithRetry(`/api/media/resolve?url=${encodeURIComponent(video.url)}`);
+    const data = response.ok ? await response.json() : {};
+    if (!ownsYoutubeCast(queue)) return;
+    const url = webHttpUrl(data.stream_url, getHubBase() + "/");
+    if (!data.resolved || !url || youtubeVideoId(url.href)) throw new Error("No playable stream");
+    queue.seen.add(video.id);
+    queue.current = { ...video, title: data.title || video.title };
+    if (!castViaWebCast(url.href, queue.current.title, data.thumbnail || "", {
+      mime: data.mime_type || "video/mp4", isChannel: false, youtubeQueue: queue
+    })) throw new Error("Cast session unavailable");
+  } catch {
+    if (youtubeCastQueue === queue) {
+      youtubeCastQueue = null;
+      showToast("Could not cast this YouTube video. Try another video.");
+    }
+  }
+}
+
+function ownsYoutubeCast(queue) {
+  return youtubeCastQueue === queue && isWebCastActive() &&
+    cast.framework.CastContext.getInstance().getCurrentSession() === queue.session;
+}
+
+function startYoutubeCast(id, title) {
+  const url = "https://www.youtube.com/watch?v=" + id;
+  window.activeResolvedData = null;
+  if (!document.getElementById("youtube-cast-autoplay")?.checked) {
+    executeUniversalCast(url, title);
+    return;
+  }
+  const queue = { seen: new Set(), current: null };
+  youtubeCastQueue = queue;
+  const start = () => {
+    queue.session = cast.framework.CastContext.getInstance().getCurrentSession();
+    playYoutubeQueueVideo(queue, { id, title, url });
+  };
+  if (isWebCastActive()) { start(); return; }
+  if (!gCastInitialized || cast.framework.CastContext.getInstance().getCastState() === cast.framework.CastState.NO_DEVICES_AVAILABLE) {
+    youtubeCastQueue = null;
+    showToast("YouTube Cast autoplay needs a connected Google Cast receiver. Turn it off to cast through the Hub.");
+    return;
+  }
+  cast.framework.CastContext.getInstance().requestSession().then(start, () => {
+    if (youtubeCastQueue === queue) youtubeCastQueue = null;
+  });
+}
+
+async function advanceYoutubeCast(queue) {
+  if (!ownsYoutubeCast(queue) || !document.getElementById("youtube-cast-autoplay")?.checked) return;
+  try {
+    const response = await safeFetchWithRetry(`/api/youtube/search?q=${encodeURIComponent(queue.current.title)}`);
+    const data = response.ok ? await response.json() : {};
+    if (!ownsYoutubeCast(queue)) return;
+    const next = (data.results || []).find(item => {
+      const id = youtubeVideoId(item.url);
+      return id && !queue.seen.has(id);
+    });
+    if (!next) throw new Error("No more videos");
+    const id = youtubeVideoId(next.url);
+    playYoutubeQueueVideo(queue, { id, title: next.title || "YouTube video", url: next.url });
+  } catch {
+    if (youtubeCastQueue === queue) {
+      youtubeCastQueue = null;
+      showToast("No next YouTube video was available to cast.");
+    }
+  }
+}
+
 function showWebYouTubeVideo(id, title = "YouTube video") {
   const panel = document.getElementById("yt-selected-video");
   if (!panel || !/^[\w-]{11}$/.test(id)) return;
@@ -4224,10 +4307,7 @@ function showWebYouTubeVideo(id, title = "YouTube video") {
   send.type = "button";
   send.className = "btn-secondary";
   send.textContent = "Cast to TV";
-  send.onclick = () => {
-    window.activeResolvedData = null;
-    executeUniversalCast(url, title);
-  };
+  send.onclick = () => startYoutubeCast(id, title);
   const external = document.createElement("a");
   external.className = "btn-secondary";
   external.href = url;
@@ -4245,6 +4325,10 @@ function initYouTubeSearch() {
   const btnPaste = document.getElementById("btn-yt-paste");
   const resultsGrid = document.getElementById("yt-search-results");
   if (!searchInput || !btnSearch || !resultsGrid) return;
+  const autoplay = document.getElementById("youtube-cast-autoplay");
+  if (autoplay) autoplay.addEventListener("change", () => {
+    if (!autoplay.checked) youtubeCastQueue = null;
+  });
 
   const webLibrary = IS_PUBLIC_PAGES && document.getElementById("yt-selected-video");
   if (btnPaste) {
@@ -4536,6 +4620,7 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
     if (!session) return false;
     const playUrl = makeCastPlayableUrl(url);
     if (!playUrl) return false;
+    if (!options.youtubeQueue) youtubeCastQueue = null;
     const generation = ++webCastGeneration;
     const load = source => {
       const inferred = IS_PUBLIC_PAGES ? webMediaType(source, options.mime) : "";
@@ -4570,6 +4655,7 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
       playing => {
         if (generation !== webCastGeneration) return;
         if (!playing) {
+          if (youtubeCastQueue === options.youtubeQueue) youtubeCastQueue = null;
           showToast("The TV could not start this stream. Try another source or Play here.");
           return;
         }
@@ -4583,8 +4669,21 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
         if (IS_PUBLIC_PAGES) {
           const remote = session.getMediaSession();
           if (!remote) return;
+          const queuedMediaId = remote.mediaSessionId;
+          let advanced = false;
           const update = () => {
-            if (generation !== webCastGeneration || !isWebCastActive() || session.getMediaSession() !== remote) return;
+            if (generation !== webCastGeneration || !isWebCastActive()) return;
+            const current = session.getMediaSession();
+            if (!advanced && options.youtubeQueue && remote.mediaSessionId === queuedMediaId &&
+                remote.playerState === "IDLE" && remote.idleReason === "FINISHED" && (!current || current === remote)) {
+              advanced = true;
+              advanceYoutubeCast(options.youtubeQueue);
+            }
+            if (youtubeCastQueue && youtubeCastQueue === options.youtubeQueue && remote.mediaSessionId === queuedMediaId &&
+                remote.playerState === "IDLE" && ["ERROR", "CANCELLED", "INTERRUPTED"].includes(remote.idleReason)) {
+              youtubeCastQueue = null;
+            }
+            if (current !== remote) return;
             const receiver = session.getCastDevice()?.friendlyName || "TV";
             state.playbackState = remote.playerState;
             updateHardwareStatus({
@@ -4616,6 +4715,7 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
 }
 
 function castOpenWebVideo() {
+  youtubeCastQueue = null;
   const source = activeInAppChannel;
   const video = document.getElementById("inapp-video");
   if (!source || !video) return;

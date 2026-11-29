@@ -23,7 +23,7 @@
     <!-- Google Cast Web SDK & Hls.js for In-Browser Casting & Playback on ANY Wi-Fi -->
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17"></script>
   <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
-  <link rel="stylesheet" href="static/style.css?v=anania-web-9">
+  <link rel="stylesheet" href="static/style.css?v=anania-web-10">
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(regs => {
@@ -340,6 +340,10 @@
             </button>
           </div>
         </div>
+
+        <label class="youtube-cast-autoplay" for="youtube-cast-autoplay">
+          <input type="checkbox" id="youtube-cast-autoplay"> Autoplay while casting
+        </label>
 
         <div id="yt-selected-video" class="yt-selected-video" hidden></div>
         <div id="yt-search-results" class="yt-results-grid" style="display: none; margin-top: 14px;"></div>
@@ -1156,6 +1160,6 @@
     </div>
   </div>
 
-  <script src="static/app.js?v=anania-web-9"></script>
+  <script src="static/app.js?v=anania-web-10"></script>
 </body>
 </html>
