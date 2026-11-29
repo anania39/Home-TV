@@ -4221,8 +4221,11 @@ async function playYoutubeQueueVideo(queue, video) {
     if (!data.resolved || !url || youtubeVideoId(url.href)) throw new Error("No playable stream");
     queue.seen.add(video.id);
     queue.current = { ...video, title: data.title || video.title };
-    if (!castViaWebCast(url.href, queue.current.title, data.thumbnail || "", {
-      mime: data.mime_type || "video/mp4", isChannel: false, youtubeQueue: queue
+    const hub = webHttpUrl(getHubBase());
+    const relay = _activeHubType === "pc_tunnel" && hub?.protocol === "https:" && url.hostname.endsWith(".googlevideo.com")
+      ? new URL(`/proxy?${new URLSearchParams({ url: url.href })}`, hub).href : "";
+    if (!castViaWebCast(relay || url.href, queue.current.title, "", {
+      mime: data.mime_type || "video/mp4", isChannel: false, youtubeQueue: queue, candidates: relay ? [url.href] : []
     })) throw new Error("Cast session unavailable");
   } catch {
     if (youtubeCastQueue === queue) {
@@ -4643,10 +4646,19 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
       const candidates = [playUrl, ...(options.candidates || []).map(makeCastPlayableUrl)].filter(Boolean);
       for (const source of [...new Set(candidates)].slice(0, 3)) {
         if (generation !== webCastGeneration || !isWebCastActive()) return false;
+        if (options.youtubeQueue && !ownsYoutubeCast(options.youtubeQueue)) return false;
+        let timeout;
         try {
-          await load(source);
+          const loading = load(source);
+          if (options.youtubeQueue) {
+            const acknowledged = await Promise.race([loading.then(() => true), new Promise(resolve => {
+              timeout = setTimeout(() => resolve(false), 18000);
+            })]);
+            if (!acknowledged) return false;
+          } else await loading;
           if (await waitForWebCastPlayback(session, source, generation)) return true;
         } catch { /* Continue to the next source supplied with this channel. */ }
+        finally { clearTimeout(timeout); }
       }
       return false;
     };
@@ -4655,8 +4667,9 @@ function castViaWebCast(url, title = "Video Stream", poster = "", options = {}) 
       playing => {
         if (generation !== webCastGeneration) return;
         if (!playing) {
+          if (options.youtubeQueue && !ownsYoutubeCast(options.youtubeQueue)) return;
           if (youtubeCastQueue === options.youtubeQueue) youtubeCastQueue = null;
-          showToast("The TV could not start this stream. Try another source or Play here.");
+          showToast(options.youtubeQueue ? "Chrome could not confirm playback. Autoplay stopped." : "The TV could not start this stream. Try another source or Play here.");
           return;
         }
         if (IS_PUBLIC_PAGES && options.complete) options.complete();
